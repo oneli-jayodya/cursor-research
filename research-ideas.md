@@ -190,6 +190,54 @@ The proposals below target three kinds of gap that recent surveys repeatedly cal
 
 ---
 
+## F. Assistive AI for Blind / Low-Vision Users — the "SafeBite" line
+
+Motivated by the user-described scenario: *a blind person picks up a food item; the system tells them what it is, what's in it, whether it conflicts with their allergies, whether it's expired, and speaks all of this aloud.* Existing systems (Seevia, Be My AI / GPT-4V, Microsoft Seeing AI, Envision Glasses, NaviBlind, GaBuy, the EasyOCR+LLAMA2 expiry scanner in SCPE 2024) cover parts of this but each has a real gap. Below are five tightly linked research projects that together would make a deployable assistant.
+
+### F1. SafeBite: Personalized Allergen + Expiry Voice Assistant for BLV Users
+- **Gap.** Current BLV food assistants (Seevia, Be My AI, NaviBlind, GaBuy 2024–2025) describe a product but typically (a) do **not** cross-reference against the user's *personal* allergen profile in real time, (b) treat allergens as exact strings rather than via a hidden-allergen ontology (whey/casein/lactose → milk; albumin → egg), (c) often miss or hallucinate expiry dates, and (d) deliver warnings with neutral prosody, so a "do not eat" alert sounds the same as "this is rice."
+- **Simple explanation.** The user picks up a yogurt cup. The phone says, in a calm voice, *"Greek yogurt, plain. Contains milk and almonds."* Then in a clearly different alert voice: *"Warning. Almond is on your allergy list. Do not eat. Best-before date was three days ago."* If the camera can't see the date confidently, it instead says *"Rotate the cup slowly so I can see the lid."*
+- **Novelty.** First system to combine four things end-to-end: (i) a personal allergen profile with severity tiers (life-threatening / intolerance / preference), (ii) a hidden-allergen ontology (F4 below), (iii) calibrated expiry-date OCR with explicit confidence and re-scan prompts (F2 below), and (iv) a *risk-aware* TTS layer with two distinct voices and prosody — informational vs. urgent — validated with BLV users.
+- **Method sketch.** VLM (open: Qwen-2.5-VL-7B / Llama-3.2-Vision; closed baseline: GPT-5-Vision) → ingredient extraction → ontology lookup (F4) → expiry-date OCR (F2) → policy module that decides what to speak in what voice. All fits in a phone app + optional cloud fallback.
+- **Eval.** Real-world user study with N ≥ 15 BLV participants on a curated set of 50 packaged products in a kitchen and grocery setting. Primary metrics: missed-allergen rate, false-warn rate, expiry-decision accuracy, time-to-decision, NASA-TLX, SUS. Secondary: a "trust calibration" metric — does the user correctly distinguish high-confidence from low-confidence answers?
+
+### F2. Robust Expiry-Date OCR Under Real Packaging Conditions
+- **Gap.** Existing assistive systems (e.g. SCPE 2024 "Integration of LLM in Expiration Date Scanning") plug in EasyOCR or Tesseract, then ask an LLM to parse. These off-the-shelf OCRs collapse on the cases that matter for food: dot-matrix printing, low-contrast embossed dates on plastic lids, curved bottles, partially erased ink, and non-Latin date formats — Japanese 賞味期限 / 消費期限, Chinese 保质期, Korean 유통기한. There is no public benchmark targeted at *just expiry dates*.
+- **Simple explanation.** That faded "BEST BY 03 MAY 26" stamped on a yogurt lid is the hardest piece of text on the package. A model trained on book pages fails. We build a benchmark and a small specialist model so the assistant can read it, *and* know when it can't.
+- **Novelty.** First public multilingual expiry-date benchmark (en, ja, zh, ko, es) plus a calibrated specialist model. Calibration is the key contribution: the model returns `(parsed_date, confidence)` so downstream policy can prompt re-scan rather than guess. Synthetic data pipeline simulates dot-matrix, embossing, and curve distortion — none of these are in standard OCR training sets.
+- **Method.** (a) Curate ~10k real images from grocery photography + crowd contributions, with consented data and date ground truth. (b) Build synthetic augmentation: dot-matrix font rendering, embossing via shading, cylindrical UV-warp for curved containers. (c) Train a small detector + recognizer (e.g. DBNet + Parseq variant). (d) Calibrate via temperature scaling and a learned abstention head.
+- **Eval.** Character-level accuracy, *date-parse* accuracy, expected calibration error (ECE), and downstream effect: how often does a confidence-aware system avoid telling a user the wrong date vs. a system without calibration?
+
+### F3. Camera-Aiming Coach: Audio-Haptic Guidance for BLV Users
+- **Gap.** A surprising fraction of failures in BLV food assistants are not model failures but *camera-aiming* failures — the label is out of frame or rotated. CHI / ASSETS work (2021–2024) shows blind users frequently take photos that miss the informative region. Existing apps respond with "I can't see the label clearly" without telling the user *which way to move*.
+- **Simple explanation.** Instead of "try again," the phone says *"tilt up… slow… stop. Got it."* — or vibrates faster as the label centers. The system actively guides the camera onto the right region for the *current task* (allergen panel for an allergic user, expiry date stamp for a leftover check).
+- **Novelty.** Closed-loop, *task-conditioned* aiming coach. Existing assistive aimers find barcodes generically; we predict the bounding box of the region most informative for the user's *current question*, and emit a low-latency audio + haptic control law that converges the user's grip onto it. First system framed explicitly as a control problem with a measurable convergence-time metric.
+- **Method.** (a) Train a region predictor that, given a frame and a goal ("ingredients" / "expiry" / "brand"), outputs a target bounding box; trained on packaging-with-region annotations. (b) Define a control law mapping (current-frame target offset, scale) → audio cue grammar (pitch = vertical, panning = horizontal, tempo = distance) + haptic intensity. (c) Run on-device at 15–30 fps.
+- **Eval.** With ≥ 12 BLV participants: time-to-capture, success@k attempts, user-rated frustration, comparison against (i) generic "barcode finder" baselines, (ii) silent retry, (iii) verbal-only guidance.
+
+### F4. Multilingual Hidden-Allergen Ontology and Normalizer
+- **Gap.** Packaging hides allergens behind technical names (whey, casein, lactose, ghee, ovalbumin, lecithin source, "natural flavors"), and the rules differ across jurisdictions: EU lists 14 mandatory allergens, Japan specifies 8 *tokutei genzairyō* + 20 recommended, the U.S. has 9 under FALCPA + sesame (FASTER Act, 2023). Cross-language harmonization across en/ja/zh/ko/es is essentially absent in open NLP resources, and "may contain" / "produced in a facility that processes…" hedges are treated inconsistently.
+- **Simple explanation.** "Whey" means milk. So does "乳清" in Japanese. A blind user with a milk allergy needs an instant *milk* warning regardless of how it's written, and a *graded* signal for "may contain" hedges.
+- **Novelty.** First open multilingual hidden-allergen ontology aligned across EU-14 + Japanese specified ingredients + U.S. FALCPA + FSANZ, with synonym tables across en/ja/zh/ko/es; paired with a small LLM normalizer that resolves hedges to a graded risk (`definite / cross-contamination-risk / unlikely`).
+- **Method.** (a) Build ontology from regulatory documents and food-science references; verify with dietitians. (b) Curate ~5k labeled ingredient lists across the five languages. (c) Prompt-tune a small LLM (Phi-3.5, Qwen-2.5-3B) with structured outputs (`{allergen: confidence, grade}`). (d) Release as open dataset + weights + a permissive license suitable for assistive-tech apps.
+- **Eval.** Precision/recall on packaging text from 5 countries; confusion matrix at each grade; ablation across LLM size; downstream effect on F1 in SafeBite (F1 above).
+
+### F5. Privacy-Preserving On-Device Personalization of Allergy/Diet Profiles
+- **Gap.** A continuously running food assistant sees almost everything a user eats — a deeply privacy-sensitive stream. Most current BLV apps either send data to the cloud or skip personalization. On-device continual personalization (preferences, taste, recurring brands, *evolving* allergies after a doctor's update) without leaking that history is an open problem; this is the assistive-tech instantiation of cross-cutting idea E3.
+- **Simple explanation.** Over weeks the phone learns that you have also started avoiding sesame, prefer soy yogurt, and tend to mix up two yogurt brands. None of that ever leaves the device, and even with the device the data is protected to a guaranteed degree.
+- **Novelty.** Risk-tier-aware differential privacy: tighter ε for life-threatening allergens (where a model leak could be exploited to *infer* a diagnosis), looser ε for non-medical preferences. To my knowledge no prior work has proposed *tiered* DP budgets keyed to medical sensitivity.
+- **Method.** DP-LoRA on a small on-device LM with tiered budgets and renewal schedule (re-anchor to base every N updates). Implement on Pixel + iPhone via Core ML / TFLite; ship a measurement harness for membership-inference and reconstruction attacks against the personalized weights.
+- **Eval.** ε–utility curves over 6 simulated months on synthetic allergy-update logs derived from real BLV diaries (consented). Primary attacks: membership inference on which allergens the user has, attribute reconstruction of brand history. Utility: warning accuracy on F1's user-study set.
+
+### F6. (Stretch) "Don't Cook With This" — Real-Time Cooking-Step Safety
+- **Gap.** All systems above are scan-and-tell. Real cooking is a stream: chopping, stirring, accidentally combining the wrong things. There is no real-time assistive system that watches a cooking session and warns *"that pan is yours and contains peanuts; the second pan is theirs — don't switch the spatulas."*
+- **Simple explanation.** Beyond static product scanning, the assistant supervises the cooking session and flags cross-contamination with allergens.
+- **Novelty.** First sustained-attention cooking-safety assistant for BLV users, blending action recognition with allergen state tracking.
+- **Method.** A streaming VLM (event-sparse tokenization from idea B1!) tracking object identity per pan/utensil, allergen state per object, and pairwise contact events.
+- **Eval.** Lab study with cooking scenarios; primary metric: cross-contamination events caught vs. missed.
+
+---
+
 ## Quick triage: which idea to pick first?
 
 | Idea | Cost | Novelty | Likely impact | Risk |
@@ -204,8 +252,15 @@ The proposals below target three kinds of gap that recent surveys repeatedly cal
 | D2 Kuzushiji + LLM | Med | High | High in humanities | Low |
 | E1 Tool-call circuits | Low | High | Med | Med |
 | E2 Japanese multimodal injection | Low | High | Med-high | Low |
+| F1 SafeBite assistant (BLV) | Med | Med-high | **Very high** (real users) | Low |
+| F2 Expiry-date OCR benchmark | Low | Med-high | High | Low |
+| F3 Camera-aiming coach (BLV) | Med | High | High | Low |
+| F4 Hidden-allergen ontology | Low | Med-high | High | Low |
+| F5 Tiered DP for diet profiles | Med | High | Med-high | Med |
 
 If you want a single starter project, **A3 (SAE-null protocol)** and **D1 (vertical-text VLM pretraining mixture)** are the lowest-cost, highest-novelty options; **C1** is the highest-impact but most engineering-heavy.
+
+For an **applied / accessibility** track that ships to real users, the cleanest path is **F2 → F4 → F1**: build the expiry-date benchmark first (smallest, most concrete), then the hidden-allergen ontology, then assemble both into the SafeBite assistant with a real BLV user study. F3 (aiming coach) and F5 (privacy) plug into F1 cleanly.
 
 ---
 
@@ -241,6 +296,19 @@ If you want a single starter project, **A3 (SAE-null protocol)** and **D1 (verti
 - "Bias Mitigation or Cultural Commonsense?" EMNLP 2025.
 - "Improving Low-Resource Japanese Translation," WMT 2025.
 
+**Assistive AI for blind / low-vision users**
+- Gurari et al., *VizWiz Grand Challenge: Answering Visual Questions from Blind People*, CVPR 2018 (still the canonical BLV vision benchmark; later VizWiz-Captions, VizWiz-VQA 2020–2022).
+- Stangl et al., *Going Beyond One-Size-Fits-All: Multifaceted Image Descriptions for Blind Users*, CHI 2021/2022.
+- Bhattacharya et al., *Why Don't Blind People Use Voice Assistants?*, CHI 2021.
+- Be My Eyes + OpenAI, *Be My AI* (GPT-4V) public release, 2024.
+- Microsoft *Seeing AI*, Envision Glasses, Google Lookout — commercial baselines (2020–2026).
+- Seevia (voice-first BLV product scanner, 2024–2025), seevia.org.
+- *NaviBlind: A Multimodal AI Assistant for Visually Impaired Users to Identify Product Information from Images and Speech*, CTU Journal of Innovation and Sustainable Development, 2024–2025.
+- *An AI-Based Shopping Assistant System to Support the Visually Impaired*, arXiv 2509.01246 (2025).
+- *GaBuy: A Multimodal Sensory-Integrated Device for Visually Impaired Filipinos*, IEOM Morocco 2025.
+- *Integration of LLM in Expiration Date Scanning for Visually Impaired People*, Scalable Computing: Practice and Experience, 2024 (the EasyOCR + Llama-2 baseline that F2 targets).
+- FALCPA / FASTER Act (US, 2023, sesame), EU regulation 1169/2011 (14 allergens), Japanese Food Labeling Standards (8 specified + 20 recommended) — regulatory grounding for F4.
+
 ---
 
-*Status: Draft v1. Each section can be expanded into a 2-page proposal on request.*
+*Status: Draft v2. Section F (assistive AI for BLV users) added.*
